@@ -7,6 +7,7 @@ import json
 import urllib.parse
 import urllib.request
 import threading
+import calendar as pycalendar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from decimal import Decimal, InvalidOperation
 from datetime import date, datetime, timedelta, timezone
@@ -363,7 +364,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Aylantirish: 100 cm m, 2 m2 sm2, 3 m3 litr\n"
         "/today — kunlik hisobot\n/month — oylik hisobot\n/year — yillik hisobot\n"
         "/balance — umumiy balans\n/debt — qarzlar\n/profit — sof foyda\n"
-        "/jars — 5 hamyon bo‘yicha taqsimot"
+        "/jars — 5 hamyon bo‘yicha taqsimot\n"
+        "/currency — Markaziy bank kurslari\n"
+        "/clock — joriy sana va soat\n"
+        "/calendar — oy kalendari"
     )
 
 
@@ -371,6 +375,24 @@ async def add_expenses(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private":
         await update.message.reply_text("Xarajatni botga shaxsiy chatda yuboring.")
         return
+    currency_match = re.search(
+        r"([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*([a-z]{3})\s+([a-z]{3})",
+        update.message.text,
+        re.I,
+    )
+    if currency_match:
+        amount, source, target = currency_match.groups()
+        try:
+            result = convert_currency(amount, source, target)
+        except Exception as error:
+            await update.message.reply_text(f"Kurs maʼlumotini olishda xato: {error}")
+            return
+        if result is not None:
+            await update.message.reply_text(
+                f"{amount.replace('.', ',')} {source.upper()} = "
+                f"{result.replace('.', ',')} {target.upper()}"
+            )
+            return
     converted = convert_units(update.message.text)
     if converted:
         await update.message.reply_text(converted)
@@ -546,6 +568,115 @@ async def jars_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+CBU_URL = "https://cbu.uz/uz/arkhiv-kursov-valyut/json/"
+
+
+def fetch_cbu_rates():
+    with urllib.request.urlopen(CBU_URL, timeout=15) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    rates = {"UZS": {"rate": Decimal("1"), "nominal": Decimal("1"), "name": "O‘zbekiston so‘mi"}}
+    for item in data:
+        code = str(item["Ccy"]).upper()
+        rates[code] = {
+            "rate": Decimal(str(item["Rate"]).replace(",", ".")),
+            "nominal": Decimal(str(item["Nominal"])),
+            "name": item.get("CcyNm_UZ", code),
+        }
+    return rates
+
+
+def convert_currency(amount, source, target):
+    source, target = source.upper(), target.upper()
+    try:
+        value = Decimal(str(amount).replace(",", "."))
+    except InvalidOperation:
+        return None
+    try:
+        rates = fetch_cbu_rates()
+        source_data = rates[source]
+        target_data = rates[target]
+    except (KeyError, urllib.error.URLError):
+        return None
+    uzs_value = value * (source_data["rate"] / source_data["nominal"])
+    result = uzs_value / (target_data["rate"] / target_data["nominal"])
+    if result == result.to_integral_value():
+        text = str(result.quantize(Decimal("1")))
+    else:
+        text = format(result, ".4f").rstrip("0").rstrip(".")
+    return text
+
+
+async def currency_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip()
+    match = re.search(
+        r"([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*([a-z]{3})\s+([a-z]{3})",
+        text,
+        re.I,
+    )
+    try:
+        if match:
+            amount, source, target = match.groups()
+            result = convert_currency(amount, source, target)
+            if result is not None:
+                await update.message.reply_text(
+                    f"{amount.replace('.', ',')} {source.upper()} = "
+                    f"{result.replace('.', ',')} {target.upper()}"
+                )
+                return
+
+        rates = fetch_cbu_rates()
+        lines = []
+        for code in ("USD", "EUR", "RUB", "GBP", "JPY", "CNY"):
+            item = rates[code]
+            nominal = int(item["nominal"])
+            lines.append(
+                f"{code}: {item['rate'].normalize()} UZS"
+                f"{' / ' + str(nominal) + ' birlik' if nominal != 1 else ''}"
+            )
+        await update.message.reply_text(
+            "Markaziy bank kurslari:\n" + "\n".join(lines)
+        )
+    except Exception as error:
+        await update.message.reply_text(f"Kurs maʼlumotini olishda xato: {error}")
+
+
+async def clock_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    now = datetime.now(TASHKENT_TZ)
+    await update.message.reply_text(
+        f"Sana: {now.strftime('%d.%m.%Y')}\n"
+        f"Vaqt: {now.strftime('%H:%M:%S')} (Toshkent, UTC+5)\n"
+        f"Hafta kuni: {now.strftime('%A')}"
+    )
+
+
+async def calendar_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    now = datetime.now(TASHKENT_TZ)
+    try:
+        args = context.args
+        if len(args) >= 2:
+            year, month = int(args[0]), int(args[1])
+        else:
+            year, month = now.year, now.month
+    except ValueError:
+        await update.message.reply_text("Format: /calendar 2026 12")
+        return
+
+    if month < 1 or month > 12:
+        await update.message.reply_text("Oy 1 dan 12 gacha bo‘lishi kerak.")
+        return
+
+    month_name = [
+        "", "Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun",
+        "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr",
+    ][month]
+    month_days = pycalendar.monthcalendar(year, month)
+    lines = [f"{month_name} {year}", "Du Se Ch Pa Ju Sh Ya"]
+    for week in month_days:
+        line = " ".join(f"{day:2}" if day else "  " for day in week)
+        lines.append(line)
+    await update.message.reply_text("\n".join(lines))
+
+
 async def profit_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with sqlite3.connect(DB_PATH) as conn:
         income = conn.execute(
@@ -567,6 +698,65 @@ async def profit_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+
+        if parsed.path == "/api/time":
+            now = datetime.now(TASHKENT_TZ)
+            body = json.dumps({
+                "date": now.strftime("%Y-%m-%d"),
+                "time": now.strftime("%H:%M:%S"),
+                "timezone": "UTC+5",
+                "weekday": now.strftime("%A"),
+            }, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if parsed.path == "/api/currency":
+            try:
+                rates = fetch_cbu_rates()
+                body = json.dumps({
+                    code: {
+                        "name": item["name"],
+                        "nominal": int(item["nominal"]),
+                        "rate": str(item["rate"]),
+                    }
+                    for code, item in rates.items()
+                }, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(body)
+            except Exception as error:
+                self.send_error(502, str(error))
+            return
+
+        if parsed.path == "/api/convert":
+            query = urllib.parse.parse_qs(parsed.query)
+            amount = query.get("amount", [""])[0]
+            source = query.get("from", [""])[0].upper()
+            target = query.get("to", [""])[0].upper()
+            result = convert_currency(amount, source, target)
+            if result is None:
+                self.send_error(400, "Noto'g'ri valyuta")
+                return
+            body = json.dumps({
+                "amount": amount,
+                "from": source,
+                "to": target,
+                "result": result,
+            }, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.end_headers()
@@ -602,6 +792,9 @@ def main():
     app.add_handler(CommandHandler("debt", debt_report))
     app.add_handler(CommandHandler("profit", profit_report))
     app.add_handler(CommandHandler("jars", jars_report))
+    app.add_handler(CommandHandler("currency", currency_report))
+    app.add_handler(CommandHandler("clock", clock_report))
+    app.add_handler(CommandHandler("calendar", calendar_report))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, add_expenses))
     webhook_url = os.environ.get("WEBHOOK_URL", "").strip()
     if webhook_url:
