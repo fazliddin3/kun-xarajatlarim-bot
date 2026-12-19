@@ -700,6 +700,24 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
 
+        static_files = {
+            "/": ("text/html; charset=utf-8", "index.html"),
+            "/index.html": ("text/html; charset=utf-8", "index.html"),
+            "/app.js": ("application/javascript; charset=utf-8", "app.js"),
+            "/styles.css": ("text/css; charset=utf-8", "styles.css"),
+        }
+        if parsed.path in static_files:
+            content_type, filename = static_files[parsed.path]
+            path = Path(__file__).with_name(filename)
+            if path.exists():
+                body = path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
         if parsed.path == "/api/time":
             now = datetime.now(TASHKENT_TZ)
             body = json.dumps({
