@@ -114,6 +114,13 @@ def convert_units(text):
     text = re.sub(r"\b(metr|m)\s+kub\b", "m3", text)
     text = re.sub(r"\b(sm|cm)\s+kub\b", "sm3", text)
     text = re.sub(r"\b(mm)\s+kub\b", "mm3", text)
+    single_unit = re.fullmatch(
+        r"([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*([a-z0-9]+)",
+        text,
+    )
+    if single_unit and single_unit.group(2) in UNIT_ALIASES:
+        value_text, unit = single_unit.groups()
+        return f"{value_text.replace('.', ',')} {unit}"
     match = re.fullmatch(
         r"([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))\s*([a-z0-9]+)\s+([a-z0-9]+)",
         text,
