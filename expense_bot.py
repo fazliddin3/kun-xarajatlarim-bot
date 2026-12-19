@@ -30,6 +30,30 @@ def init_db():
                 note TEXT NOT NULL DEFAULT ''
             )"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                spent_at TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                tx_type TEXT NOT NULL,
+                category TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT ''
+            )"""
+        )
+        conn.execute(
+            """INSERT INTO transactions (user_id, spent_at, amount, tx_type, category, note)
+               SELECT user_id, spent_at, amount, 'chiqim', category, note
+               FROM expenses
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM transactions
+                   WHERE transactions.user_id = expenses.user_id
+                     AND transactions.spent_at = expenses.spent_at
+                     AND transactions.amount = expenses.amount
+                     AND transactions.category = expenses.category
+                     AND transactions.note = expenses.note
+               )"""
+        )
 
 
 def parse_expense(line):
@@ -59,6 +83,70 @@ def parse_expense(line):
     if not category:
         raise ValueError("Kategoriyani kiriting.")
     return spent_at.isoformat(), int(amount_text), category.lower(), note
+
+
+TX_ALIASES = {
+    "kirim": "kirim",
+    "chiqim": "chiqim",
+    "qarz oldim": "qarz_oldim",
+    "qarzoldim": "qarz_oldim",
+    "qarz berdim": "qarz_berdim",
+    "qarzberdim": "qarz_berdim",
+    "kredit": "kredit",
+    "daromad": "daromad",
+    "foyda": "foyda",
+}
+
+
+def parse_transaction(line):
+    line = line.strip().rstrip(",")
+    spent_at = today()
+
+    if ";" in line:
+        fields = [part.strip() for part in line.split(";")]
+        if len(fields) >= 4 and re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", fields[0]):
+            spent_at = datetime.strptime(fields.pop(0), "%d.%m.%Y").date()
+        if len(fields) >= 3:
+            raw_type = fields[0].strip().lower()
+            tx_type = TX_ALIASES.get(raw_type)
+            if not tx_type:
+                raise ValueError("Tur noto'g'ri: kirim, chiqim, qarz oldim, qarz berdim, kredit, daromad yoki foyda")
+            amount_text = fields[1].replace(",", "").replace(" ", "")
+            category = fields[2].lower()
+            note = "; ".join(fields[3:])
+        else:
+            raise ValueError("Format: tur; summa; kategoriya; izoh")
+    else:
+        parts = line.split()
+        if parts and re.fullmatch(r"\d{2}\.\d{2}\.\d{4}", parts[0]):
+            spent_at = datetime.strptime(parts.pop(0), "%d.%m.%Y").date()
+        if not parts:
+            raise ValueError("Operatsiyani kiriting.")
+
+        lowered = " ".join(parts[:2]).lower()
+        if lowered.startswith("qarz oldim"):
+            tx_type = "qarz_oldim"
+            parts = parts[2:]
+        elif lowered.startswith("qarz berdim"):
+            tx_type = "qarz_berdim"
+            parts = parts[2:]
+        else:
+            raw_type = parts[0].lower()
+            tx_type = TX_ALIASES.get(raw_type)
+            if tx_type:
+                parts = parts[1:]
+            else:
+                tx_type = "chiqim"
+
+        if not parts:
+            raise ValueError("Summa kiriting.")
+        amount_text = parts.pop(0).replace(",", "").replace(" ", "")
+        category = parts.pop(0).lower() if parts else tx_type
+        note = " ".join(parts).strip()
+
+    if not amount_text.isdigit() or int(amount_text) <= 0:
+        raise ValueError("Summa musbat butun son bo‘lsin.")
+    return spent_at.isoformat(), int(amount_text), tx_type, category or tx_type, note
 
 
 def money(amount):
@@ -198,10 +286,13 @@ def calculate_expression(text):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Xarajatni yuboring: 10000 transport taksi\n"
-        "Bir nechtasini alohida qatorlarda yuborishingiz mumkin.\n"
+        "Operatsiyani yuboring:\n"
+        "kirim 500000 maosh\nchiqim 10000 ovqat\n"
+        "qarz oldim 200000 Ali\nqarz berdim 50000 Akmal\n"
+        "kredit 300000 telefon\ndaromad 400000\nfoyda 100000\n"
         "Aylantirish: 100 cm m, 2 m2 sm2, 3 m3 litr\n"
-        "/today — bugungi hisobot\n/month — oylik hisobot\n/year — yillik hisobot"
+        "/today — kunlik hisobot\n/month — oylik hisobot\n/year — yillik hisobot\n"
+        "/balance — umumiy balans\n/debt — qarzlar\n/profit — sof foyda"
     )
 
 
@@ -219,13 +310,14 @@ async def add_expenses(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     try:
         entries = [
-            parse_expense(line)
+            parse_transaction(line)
             for line in update.message.text.splitlines()
             if line.strip()
         ]
     except ValueError as error:
         await update.message.reply_text(
-            f"Qayd qilinmadi: {error}\nMasalan: 10000 transport taksi"
+            f"Qayd qilinmadi: {error}\n"
+            "Masalan: kirim 500000 maosh yoki chiqim 10000 ovqat"
         )
         return
     if not entries:
@@ -234,16 +326,19 @@ async def add_expenses(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     with sqlite3.connect(DB_PATH) as conn:
         conn.executemany(
-            """INSERT INTO expenses (user_id, spent_at, amount, category, note)
-               VALUES (?, ?, ?, ?, ?)""",
+            """INSERT INTO transactions (user_id, spent_at, amount, tx_type, category, note)
+               VALUES (?, ?, ?, ?, ?, ?)""",
             [
-                (update.effective_user.id, spent_at, amount, category, note)
-                for spent_at, amount, category, note in entries
+                (update.effective_user.id, spent_at, amount, tx_type, category, note)
+                for spent_at, amount, tx_type, category, note in entries
             ],
         )
+    details = "\n".join(
+        f"• {tx_type}: {money(amount)} — {category}"
+        for _, amount, tx_type, category, _ in entries
+    )
     await update.message.reply_text(
-        f"{len(entries)} ta xarajat qayd qilindi. Jami: "
-        f"{money(sum(entry[1] for entry in entries))}"
+        f"{len(entries)} ta moliyaviy operatsiya qayd qilindi.\n{details}"
     )
 
 
@@ -262,17 +357,28 @@ async def report(update: Update, context: ContextTypes.DEFAULT_TYPE, period):
         label = f"{target}-yil"
     with sqlite3.connect(DB_PATH) as conn:
         rows = conn.execute(
-            f"""SELECT category, SUM(amount) FROM expenses
+            f"""SELECT tx_type, category, SUM(amount) FROM transactions
                 WHERE user_id = ? AND {condition}
-                GROUP BY category ORDER BY SUM(amount) DESC""",
+                GROUP BY tx_type, category ORDER BY SUM(amount) DESC""",
             (update.effective_user.id, target),
         ).fetchall()
     if not rows:
-        await update.message.reply_text("Bu davrda xarajat qayd qilinmagan.")
+        await update.message.reply_text("Bu davrda moliyaviy operatsiya qayd qilinmagan.")
         return
-    total = sum(amount for _, amount in rows)
-    details = "\n".join(f"• {category}: {money(amount)}" for category, amount in rows)
-    await update.message.reply_text(f"{label} jami: {money(total)}\n{details}")
+    positive = {"kirim", "daromad", "foyda", "qarz_oldim"}
+    negative = {"chiqim", "qarz_berdim", "kredit"}
+    positive_total = sum(amount for tx_type, _, amount in rows if tx_type in positive)
+    negative_total = sum(amount for tx_type, _, amount in rows if tx_type in negative)
+    details = "\n".join(
+        f"• {tx_type}: {category} — {money(amount)}"
+        for tx_type, category, amount in rows
+    )
+    await update.message.reply_text(
+        f"{label} hisobot\n"
+        f"Kirim: {money(positive_total)}\n"
+        f"Chiqim: {money(negative_total)}\n"
+        f"Sof: {money(positive_total - negative_total)}\n\n{details}"
+    )
 
 
 async def today_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -287,6 +393,63 @@ async def year_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await report(update, context, "year")
 
 
+async def balance_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    with sqlite3.connect(DB_PATH) as conn:
+        rows = conn.execute(
+            """SELECT tx_type, SUM(amount) FROM transactions
+               WHERE user_id = ? GROUP BY tx_type""",
+            (update.effective_user.id,),
+        ).fetchall()
+    totals = {tx_type: amount for tx_type, amount in rows}
+    incoming = sum(totals.get(tx_type, 0) for tx_type in ("kirim", "daromad", "foyda", "qarz_oldim"))
+    outgoing = sum(totals.get(tx_type, 0) for tx_type in ("chiqim", "qarz_berdim", "kredit"))
+    await update.message.reply_text(
+        f"Umumiy kirim: {money(incoming)}\n"
+        f"Umumiy chiqim: {money(outgoing)}\n"
+        f"Balans: {money(incoming - outgoing)}"
+    )
+
+
+async def debt_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    with sqlite3.connect(DB_PATH) as conn:
+        owed_to_me = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = ? AND tx_type = 'qarz_berdim'",
+            (update.effective_user.id,),
+        ).fetchone()[0]
+        i_owe = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = ? AND tx_type = 'qarz_oldim'",
+            (update.effective_user.id,),
+        ).fetchone()[0]
+        credit = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = ? AND tx_type = 'kredit'",
+            (update.effective_user.id,),
+        ).fetchone()[0]
+    await update.message.reply_text(
+        f"Menga berilgan qarz: {money(owed_to_me)}\n"
+        f"Men qarziman: {money(i_owe)}\n"
+        f"Kredit: {money(credit)}"
+    )
+
+
+async def profit_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    with sqlite3.connect(DB_PATH) as conn:
+        income = conn.execute(
+            """SELECT COALESCE(SUM(amount), 0) FROM transactions
+               WHERE user_id = ? AND tx_type IN ('kirim', 'daromad', 'foyda')""",
+            (update.effective_user.id,),
+        ).fetchone()[0]
+        expense = conn.execute(
+            """SELECT COALESCE(SUM(amount), 0) FROM transactions
+               WHERE user_id = ? AND tx_type IN ('chiqim', 'kredit')""",
+            (update.effective_user.id,),
+        ).fetchone()[0]
+    await update.message.reply_text(
+        f"Daromad: {money(income)}\n"
+        f"Xarajatlar: {money(expense)}\n"
+        f"Sof foyda: {money(income - expense)}"
+    )
+
+
 def main():
     init_db()
     token = os.environ.get("BOT_TOKEN", "").strip()
@@ -297,6 +460,9 @@ def main():
     app.add_handler(CommandHandler("today", today_report))
     app.add_handler(CommandHandler("month", month_report))
     app.add_handler(CommandHandler("year", year_report))
+    app.add_handler(CommandHandler("balance", balance_report))
+    app.add_handler(CommandHandler("debt", debt_report))
+    app.add_handler(CommandHandler("profit", profit_report))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, add_expenses))
     webhook_url = os.environ.get("WEBHOOK_URL", "").strip()
     if webhook_url:
