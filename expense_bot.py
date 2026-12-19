@@ -8,6 +8,9 @@ import urllib.parse
 import urllib.request
 import threading
 import calendar as pycalendar
+import hashlib
+import hmac
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from decimal import Decimal, InvalidOperation
 from datetime import date, datetime, timedelta, timezone
@@ -696,9 +699,128 @@ async def profit_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+def telegram_user_id(init_data):
+    if not init_data:
+        return None
+    params = parse_qs(init_data, keep_blank_values=True)
+    received_hash = params.pop("hash", [None])[0]
+    if not received_hash:
+        return None
+
+    token = os.environ.get("BOT_TOKEN", "")
+    if not token:
+        return None
+
+    data_check_string = "\n".join(
+        f"{key}={value}"
+        for key, values in sorted(params.items())
+        for value in values
+    )
+    secret_key = hmac.new(
+        b"WebAppData",
+        token.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    calculated_hash = hmac.new(
+        secret_key,
+        data_check_string.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(calculated_hash, received_hash):
+        return None
+
+    try:
+        user = json.loads(params["user"][0])
+        return str(user["id"])
+    except (KeyError, json.JSONDecodeError, TypeError):
+        return None
+
 class HealthHandler(BaseHTTPRequestHandler):
+    def send_json(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Telegram-Init-Data")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_json(204, {})
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path != "/api/transactions":
+            self.send_error(404)
+            return
+
+        init_data = self.headers.get("X-Telegram-Init-Data", "")
+        user_id = telegram_user_id(init_data)
+        if not user_id:
+            self.send_json(401, {"error": "Telegram mini-app tasdig‘i talab qilinadi"})
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            amount = int(payload["amount"])
+            tx_type = str(payload["type"]).lower()
+            category = str(payload.get("category", tx_type)).strip() or tx_type
+            note = str(payload.get("note", "")).strip()
+            spent_at = str(payload.get("spent_at", today().isoformat()))
+            if amount <= 0 or tx_type not in {
+                "kirim", "chiqim", "qarz_oldim", "qarz_berdim",
+                "kredit", "daromad", "foyda",
+            }:
+                raise ValueError("Noto'g'ri operatsiya")
+        except (ValueError, KeyError, json.JSONDecodeError) as error:
+            self.send_json(400, {"error": str(error)})
+            return
+
+        with sqlite3.connect(DB_PATH) as conn:
+            cursor = conn.execute(
+                """INSERT INTO transactions
+                   (user_id, spent_at, amount, tx_type, category, note)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (int(user_id), spent_at, amount, tx_type, category, note),
+            )
+            transaction_id = cursor.lastrowid
+        self.send_json(201, {"id": transaction_id})
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+
+        if parsed.path == "/api/transactions":
+            init_data = self.headers.get("X-Telegram-Init-Data", "")
+            user_id = telegram_user_id(init_data)
+            if not user_id:
+                self.send_json(401, {"error": "Telegram mini-app tasdig‘i talab qilinadi"})
+                return
+            with sqlite3.connect(DB_PATH) as conn:
+                rows = conn.execute(
+                    """SELECT id, spent_at, amount, tx_type, category, note
+                       FROM transactions
+                       WHERE user_id = ?
+                       ORDER BY id DESC
+                       LIMIT 500""",
+                    (int(user_id),),
+                ).fetchall()
+            self.send_json(200, {
+                "transactions": [
+                    {
+                        "id": row[0],
+                        "spent_at": row[1],
+                        "amount": row[2],
+                        "type": row[3],
+                        "category": row[4],
+                        "note": row[5],
+                    }
+                    for row in rows
+                ]
+            })
+            return
 
         static_files = {
             "/": ("text/html; charset=utf-8", "index.html"),

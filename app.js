@@ -11,6 +11,28 @@ const panels = ["overview", "currencyPanel", "jarsPanel", "calendarPanel"];
 let transactions = JSON.parse(localStorage.getItem("miniAppTransactions") || "[]");
 let calendarDate = new Date();
 
+async function syncTransactions() {
+  const initData = tg?.initData || "";
+  if (!initData) return;
+
+  try {
+    const response = await fetch("/api/transactions", {
+      headers: { "X-Telegram-Init-Data": initData }
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    transactions = data.transactions.map(item => ({
+      type: item.type,
+      amount: item.amount,
+      category: item.category
+    }));
+    localStorage.setItem("miniAppTransactions", JSON.stringify(transactions));
+    recalculate();
+  } catch {
+    // Keep local data when the server is temporarily unavailable.
+  }
+}
+
 function recalculate() {
   const income = transactions
     .filter(item => ["kirim", "daromad", "foyda"].includes(item.type))
@@ -131,16 +153,35 @@ document.querySelectorAll(".quick button").forEach(button =>
   })
 );
 
-document.getElementById("transactionForm").addEventListener("submit", event => {
+document.getElementById("transactionForm").addEventListener("submit", async event => {
   if (event.submitter?.value !== "save") return;
   event.preventDefault();
   const form = new FormData(event.currentTarget);
-  transactions.push({
+  const transaction = {
     type: form.get("type"),
     amount: Number(form.get("amount")),
     category: form.get("category")
-  });
+  };
+  transactions.push(transaction);
   localStorage.setItem("miniAppTransactions", JSON.stringify(transactions));
+
+  const initData = tg?.initData || "";
+  if (initData) {
+    try {
+      await fetch("/api/transactions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Telegram-Init-Data": initData
+        },
+        body: JSON.stringify(transaction)
+      });
+      await syncTransactions();
+    } catch {
+      // Local storage keeps the transaction available during a network interruption.
+    }
+  }
+
   recalculate();
   event.currentTarget.reset();
   document.getElementById("transactionDialog").close();
@@ -163,6 +204,7 @@ document.getElementById("nextMonth").addEventListener("click", () => {
 });
 
 recalculate();
+syncTransactions();
 updateClock();
 loadCurrencies();
 renderCalendar();
