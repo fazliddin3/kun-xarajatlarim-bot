@@ -292,7 +292,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "kredit 300000 telefon\ndaromad 400000\nfoyda 100000\n"
         "Aylantirish: 100 cm m, 2 m2 sm2, 3 m3 litr\n"
         "/today — kunlik hisobot\n/month — oylik hisobot\n/year — yillik hisobot\n"
-        "/balance — umumiy balans\n/debt — qarzlar\n/profit — sof foyda"
+        "/balance — umumiy balans\n/debt — qarzlar\n/profit — sof foyda\n"
+        "/jars — 5 hamyon bo‘yicha taqsimot"
     )
 
 
@@ -337,9 +338,20 @@ async def add_expenses(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"• {tx_type}: {money(amount)} — {category}"
         for _, amount, tx_type, category, _ in entries
     )
-    await update.message.reply_text(
-        f"{len(entries)} ta moliyaviy operatsiya qayd qilindi.\n{details}"
-    )
+    income_entries = [amount for _, amount, tx_type, _, _ in entries if tx_type == "daromad"]
+    response = f"{len(entries)} ta moliyaviy operatsiya qayd qilindi.\n{details}"
+    if income_entries:
+        amount = sum(income_entries)
+        jars_data = jars(amount)
+        response += (
+            f"\n\n5 hamyon — bu daromadga:\n"
+            f"1. Hayriya 10%: {money(jars_data['Hayriya'])}\n"
+            f"2. Investitsiya 20%: {money(jars_data['Investitsiya'])}\n"
+            f"3. Jamg‘arma 10%: {money(jars_data['Jamg‘arma'])}\n"
+            f"4. Kelajak 10%: {money(jars_data['Kelajak'])}\n"
+            f"5. Oila 50%: {money(jars_data['Oila'])}"
+        )
+    await update.message.reply_text(response)
 
 
 async def report(update: Update, context: ContextTypes.DEFAULT_TYPE, period):
@@ -431,6 +443,39 @@ async def debt_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+def jars(amount):
+    return {
+        "Hayriya": amount * 10 // 100,
+        "Investitsiya": amount * 20 // 100,
+        "Jamg‘arma": amount * 10 // 100,
+        "Kelajak": amount * 10 // 100,
+        "Oila": amount - amount * 50 // 100,
+    }
+
+
+async def jars_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    with sqlite3.connect(DB_PATH) as conn:
+        income = conn.execute(
+            """SELECT COALESCE(SUM(amount), 0) FROM transactions
+               WHERE user_id = ? AND tx_type = 'daromad'""",
+            (update.effective_user.id,),
+        ).fetchone()[0]
+    if income <= 0:
+        await update.message.reply_text(
+            "Daromad hali qayd qilinmagan.\nMasalan: daromad 1000000 oylik"
+        )
+        return
+    jars_data = jars(income)
+    await update.message.reply_text(
+        f"5 hamyon — jami daromad: {money(income)}\n"
+        f"1. Hayriya 10%: {money(jars_data['Hayriya'])}\n"
+        f"2. Investitsiya 20%: {money(jars_data['Investitsiya'])}\n"
+        f"3. Jamg‘arma 10%: {money(jars_data['Jamg‘arma'])}\n"
+        f"4. Kelajak 10%: {money(jars_data['Kelajak'])}\n"
+        f"5. Oila 50%: {money(jars_data['Oila'])}"
+    )
+
+
 async def profit_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     with sqlite3.connect(DB_PATH) as conn:
         income = conn.execute(
@@ -463,6 +508,7 @@ def main():
     app.add_handler(CommandHandler("balance", balance_report))
     app.add_handler(CommandHandler("debt", debt_report))
     app.add_handler(CommandHandler("profit", profit_report))
+    app.add_handler(CommandHandler("jars", jars_report))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, add_expenses))
     webhook_url = os.environ.get("WEBHOOK_URL", "").strip()
     if webhook_url:
