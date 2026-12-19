@@ -366,6 +366,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "kredit 300000 telefon\ndaromad 400000\nfoyda 100000\n"
         "Aylantirish: 100 cm m, 2 m2 sm2, 3 m3 litr\n"
         "/today — kunlik hisobot\n/month — oylik hisobot\n/year — yillik hisobot\n"
+        "/transactions — oxirgi operatsiyalar\n"
+        "/edit ID tur summa kategoriya — operatsiyani tuzatish\n"
+        "/delete ID — operatsiyani o‘chirish\n"
         "/balance — umumiy balans\n/debt — qarzlar\n/profit — sof foyda\n"
         "/jars — 5 hamyon bo‘yicha taqsimot\n"
         "/currency — Markaziy bank kurslari\n"
@@ -420,18 +423,18 @@ async def add_expenses(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Xarajat topilmadi.")
         return
 
+    inserted_ids = []
     with sqlite3.connect(DB_PATH) as conn:
-        conn.executemany(
-            """INSERT INTO transactions (user_id, spent_at, amount, tx_type, category, note)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            [
-                (update.effective_user.id, spent_at, amount, tx_type, category, note)
-                for spent_at, amount, tx_type, category, note in entries
-            ],
-        )
+        for spent_at, amount, tx_type, category, note in entries:
+            cursor = conn.execute(
+                """INSERT INTO transactions (user_id, spent_at, amount, tx_type, category, note)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (update.effective_user.id, spent_at, amount, tx_type, category, note),
+            )
+            inserted_ids.append(cursor.lastrowid)
     details = "\n".join(
-        f"• {tx_type}: {money(amount)} — {category}"
-        for _, amount, tx_type, category, _ in entries
+        f"• #{transaction_id} {tx_type}: {money(amount)} — {category}"
+        for transaction_id, (_, amount, tx_type, category, _) in zip(inserted_ids, entries)
     )
     income_entries = [amount for _, amount, tx_type, _, _ in entries if tx_type == "daromad"]
     response = f"{len(entries)} ta moliyaviy operatsiya qayd qilindi.\n{details}"
@@ -447,6 +450,83 @@ async def add_expenses(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"5. Oila 50%: {money(jars_data['Oila'])}"
         )
     await update.message.reply_text(response)
+
+
+async def list_transactions(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("Bu buyruqni botga shaxsiy chatda yuboring.")
+        return
+    with sqlite3.connect(DB_PATH) as conn:
+        rows = conn.execute(
+            """SELECT id, spent_at, tx_type, amount, category
+               FROM transactions WHERE user_id = ?
+               ORDER BY id DESC LIMIT 20""",
+            (update.effective_user.id,),
+        ).fetchall()
+    if not rows:
+        await update.message.reply_text("Hozircha operatsiyalar yo‘q.")
+        return
+    details = "\n".join(
+        f"#{transaction_id} {spent_at} — {tx_type}: {money(amount)} — {category}"
+        for transaction_id, spent_at, tx_type, amount, category in rows
+    )
+    await update.message.reply_text(
+        f"Oxirgi operatsiyalar:\n{details}\n\n"
+        "Tuzatish: /edit ID tur summa kategoriya\n"
+        "O‘chirish: /delete ID"
+    )
+
+
+async def edit_transaction(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("Bu buyruqni botga shaxsiy chatda yuboring.")
+        return
+    command = " ".join(context.args)
+    match = re.fullmatch(
+        r"(\d+)\s+(kirim|chiqim|qarz\s+oldim|qarz\s+berdim|kredit|daromad|foyda)\s+(\d+)\s+(.+)",
+        command,
+        re.I,
+    )
+    if not match:
+        await update.message.reply_text(
+            "Format: /edit ID tur summa kategoriya\n"
+            "Masalan: /edit 12 chiqim 25000 oziq ovqat"
+        )
+        return
+    transaction_id, tx_type, amount, category = match.groups()
+    tx_type = re.sub(r"\s+", "_", tx_type.lower())
+    if int(amount) <= 0 or not category.strip():
+        await update.message.reply_text("Summa noldan katta va kategoriya bo‘sh bo‘lmasligi kerak.")
+        return
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute(
+            """UPDATE transactions SET tx_type = ?, amount = ?, category = ?
+               WHERE id = ? AND user_id = ?""",
+            (tx_type, int(amount), category.strip(), int(transaction_id), update.effective_user.id),
+        )
+    if cursor.rowcount == 0:
+        await update.message.reply_text("Bunday ID sizning operatsiyalaringiz orasida topilmadi.")
+        return
+    await update.message.reply_text(f"#{transaction_id} operatsiya yangilandi.")
+
+
+async def delete_transaction(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        await update.message.reply_text("Bu buyruqni botga shaxsiy chatda yuboring.")
+        return
+    if len(context.args) != 1 or not context.args[0].isdigit():
+        await update.message.reply_text("Format: /delete ID\nID ni /transactions buyrug‘idan oling.")
+        return
+    transaction_id = int(context.args[0])
+    with sqlite3.connect(DB_PATH) as conn:
+        cursor = conn.execute(
+            "DELETE FROM transactions WHERE id = ? AND user_id = ?",
+            (transaction_id, update.effective_user.id),
+        )
+    if cursor.rowcount == 0:
+        await update.message.reply_text("Bunday ID sizning operatsiyalaringiz orasida topilmadi.")
+        return
+    await update.message.reply_text(f"#{transaction_id} operatsiya o‘chirildi.")
 
 
 async def report(update: Update, context: ContextTypes.DEFAULT_TYPE, period):
@@ -743,7 +823,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Telegram-Init-Data")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.end_headers()
         self.wfile.write(body)
 
@@ -788,6 +868,68 @@ class HealthHandler(BaseHTTPRequestHandler):
             )
             transaction_id = cursor.lastrowid
         self.send_json(201, {"id": transaction_id})
+
+    def transaction_request_user(self):
+        user_id = telegram_user_id(self.headers.get("X-Telegram-Init-Data", ""))
+        if not user_id:
+            self.send_json(401, {"error": "Telegram mini-app tasdig‘i talab qilinadi"})
+            return None
+        return int(user_id)
+
+    def do_PUT(self):
+        parsed = urllib.parse.urlparse(self.path)
+        match = re.fullmatch(r"/api/transactions/(\d+)", parsed.path)
+        if not match:
+            self.send_json(404, {"error": "Operatsiya topilmadi"})
+            return
+        user_id = self.transaction_request_user()
+        if user_id is None:
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            amount = int(payload["amount"])
+            tx_type = str(payload["type"]).lower()
+            category = str(payload["category"]).strip()
+            allowed_types = {
+                "kirim", "chiqim", "qarz_oldim", "qarz_berdim",
+                "kredit", "daromad", "foyda",
+            }
+            if amount <= 0 or tx_type not in allowed_types or not category:
+                raise ValueError("Noto‘g‘ri operatsiya")
+        except (ValueError, KeyError, json.JSONDecodeError) as error:
+            self.send_json(400, {"error": str(error)})
+            return
+
+        with sqlite3.connect(DB_PATH) as conn:
+            cursor = conn.execute(
+                """UPDATE transactions SET amount = ?, tx_type = ?, category = ?
+                   WHERE id = ? AND user_id = ?""",
+                (amount, tx_type, category, int(match.group(1)), user_id),
+            )
+        if cursor.rowcount == 0:
+            self.send_json(404, {"error": "Operatsiya topilmadi"})
+            return
+        self.send_json(200, {"updated": True})
+
+    def do_DELETE(self):
+        parsed = urllib.parse.urlparse(self.path)
+        match = re.fullmatch(r"/api/transactions/(\d+)", parsed.path)
+        if not match:
+            self.send_json(404, {"error": "Operatsiya topilmadi"})
+            return
+        user_id = self.transaction_request_user()
+        if user_id is None:
+            return
+        with sqlite3.connect(DB_PATH) as conn:
+            cursor = conn.execute(
+                "DELETE FROM transactions WHERE id = ? AND user_id = ?",
+                (int(match.group(1)), user_id),
+            )
+        if cursor.rowcount == 0:
+            self.send_json(404, {"error": "Operatsiya topilmadi"})
+            return
+        self.send_json(200, {"deleted": True})
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -926,6 +1068,9 @@ def main():
     app = Application.builder().token(token).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("today", today_report))
+    app.add_handler(CommandHandler("transactions", list_transactions))
+    app.add_handler(CommandHandler("edit", edit_transaction))
+    app.add_handler(CommandHandler("delete", delete_transaction))
     app.add_handler(CommandHandler("month", month_report))
     app.add_handler(CommandHandler("year", year_report))
     app.add_handler(CommandHandler("balance", balance_report))
