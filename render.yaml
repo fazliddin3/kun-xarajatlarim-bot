@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: kun-xarajatlarim-bot
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python expense_bot.py
+    disk:
+      name: expense-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: WEBHOOK_URL
+        sync: false
+      - key: EXPENSE_DB_PATH
+        value: /var/data/expenses.db
