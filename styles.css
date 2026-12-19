@@ -128,6 +128,34 @@ body {
 .time-card span { color: var(--muted); font-size: 12px; }
 .time-card strong { font-size: 20px; }
 .week { border-radius: 12px; padding: 10px; background: white; font-size: 12px; }
+.transactions-title { margin: 18px 0 8px; }
+.transactions { display: grid; gap: 8px; }
+.transaction-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.transaction-info { display: grid; gap: 4px; min-width: 0; }
+.transaction-info b { overflow-wrap: anywhere; font-size: 13px; }
+.transaction-info span,
+.transaction-status { color: var(--muted); font-size: 12px; }
+.transaction-status:empty { display: none; }
+.transaction-status.error { color: var(--red); }
+.transaction-actions { display: flex; gap: 5px; }
+.transaction-actions button {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 11px;
+}
+.transaction-actions button:last-child { background: #fff0ef; color: var(--red); }
 
 .tabbar {
   position: fixed;
@@ -153,7 +181,8 @@ body {
 dialog label { display: grid; gap: 7px; color: var(--muted); font-size: 12px; }
 .converter input,
 dialog input,
-.converter select {
+.converter select,
+dialog select {
   width: 100%;
   height: 46px;
   border: 1px solid var(--line);
@@ -208,7 +237,3 @@ dialog::backdrop { background: rgba(29, 41, 37, .32); }
 dialog form { display: grid; gap: 14px; padding: 18px; }
 .dialog-head h2 { margin: 0; font-size: 18px; }
 .dialog-head button { width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--bg); }
-.type-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.type-row input { display: none; }
-.type-row span { display: grid; height: 40px; place-items: center; border-radius: 10px; background: var(--bg); color: var(--muted); font-size: 12px; }
-.type-row input:checked + span { background: var(--green-soft); color: var(--green); font-weight: 700; }
