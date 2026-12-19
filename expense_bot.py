@@ -3,6 +3,11 @@ import re
 import sqlite3
 import ast
 import operator
+import json
+import urllib.parse
+import urllib.request
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from decimal import Decimal, InvalidOperation
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -18,8 +23,73 @@ def today():
     return datetime.now(TASHKENT_TZ).date()
 
 
+CITY_COORDINATES = {
+    "toshkent": ("Toshkent", 41.3111, 69.2797),
+    "samarqand": ("Samarqand", 39.6542, 66.9597),
+    "buxoro": ("Buxoro", 39.7675, 64.4231),
+    "fargona": ("Farg'ona", 40.3864, 71.7861),
+    "andijon": ("Andijon", 40.7821, 72.3442),
+    "namangan": ("Namangan", 40.9983, 71.6726),
+    "navoi": ("Navoiy", 40.0844, 65.3792),
+    "qashqadaryo": ("Qarshi", 38.8600, 65.7890),
+    "qarshi": ("Qarshi", 38.8600, 65.7890),
+    "termiz": ("Termiz", 37.2242, 67.2783),
+    "jizzax": ("Jizzax", 40.1158, 67.8422),
+    "guliston": ("Guliston", 40.4897, 68.7842),
+    "urganch": ("Urganch", 41.5500, 60.6333),
+    "nukus": ("Nukus", 42.4531, 59.6103),
+}
+
+
+def get_user_location(user_id):
+    with sqlite3.connect(DB_PATH) as conn:
+        row = conn.execute(
+            "SELECT city, latitude, longitude, prayer_reminder FROM user_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    if row:
+        return row
+    return "Toshkent", 41.3111, 69.2797, 10
+
+
+def save_user_location(user_id, city, latitude=None, longitude=None):
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """INSERT INTO user_settings (user_id, city, latitude, longitude)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET
+               city = excluded.city,
+               latitude = excluded.latitude,
+               longitude = excluded.longitude""",
+            (user_id, city, latitude, longitude),
+        )
+
+
+def fetch_prayer_times(latitude, longitude, target_date):
+    params = urllib.parse.urlencode({
+        "latitude": latitude,
+        "longitude": longitude,
+        "method": 3,
+        "school": 1,
+    })
+    url = f"https://api.aladhan.com/v1/timings/{target_date.strftime('%d-%m-%Y')}?{params}"
+    with urllib.request.urlopen(url, timeout=15) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    if data.get("code") != 200:
+        raise RuntimeError("Namoz vaqtlari maʼlumoti topilmadi.")
+    return data["data"]
+
 def init_db():
     with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS user_settings (
+                user_id INTEGER PRIMARY KEY,
+                city TEXT NOT NULL DEFAULT 'Toshkent',
+                latitude REAL,
+                longitude REAL,
+                prayer_reminder INTEGER NOT NULL DEFAULT 10
+            )"""
+        )
         conn.execute(
             """CREATE TABLE IF NOT EXISTS expenses (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -495,11 +565,34 @@ async def profit_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write("Bot is running".encode("utf-8"))
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", "10000"))
+
+    def serve():
+        server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+        server.serve_forever()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+
+
 def main():
     init_db()
     token = os.environ.get("BOT_TOKEN", "").strip()
     if not token:
         raise RuntimeError("BOT_TOKEN muhit o‘zgaruvchisi kiritilmadi.")
+    start_health_server()
     app = Application.builder().token(token).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("today", today_report))
