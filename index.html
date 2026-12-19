@@ -42,6 +42,120 @@
         <div><span>Toshkent vaqti</span><strong id="clock">--:--:--</strong></div>
         <div class="week" id="weekday">--</div>
       </div>
+      <div class="section-title transactions-title"><h2>Oxirgi operatsiyalar</h2></div>
+      <p class="transaction-status" id="transactionStatus" role="status"></p>
+      <div class="transactions" id="transactions"></div>
+    </section>
+
+    <section class="panel hidden" id="currencyPanel">
+      <div class="section-title"><h2>Valyuta kurslari</h2><span>CBU</span></div>
+      <div class="converter">
+        <label>Summa<input id="convertAmount" type="number" value="100" inputmode="decimal"></label>
+        <div class="currency-row">
+          <select id="fromCurrency" aria-label="Qaysi valyuta"></select>
+          <button id="swapCurrency" aria-label="Almashtirish">⇄</button>
+          <select id="toCurrency" aria-label="Almashtiriladigan valyuta"></select>
+        </div>
+        <button class="primary" id="convertButton">Hisoblash</button>
+        <strong class="conversion-result" id="conversionResult">--</strong>
+      </div>
+      <div class="rate-list" id="rateList"></div>
+    </section>
+
+    <section class="panel hidden" id="jarsPanel">
+      <div class="section-title"><h2>5 hamyon</h2><span>Daromad asosida</span></div>
+      <div class="jars" id="jars"></div>
+    </section>
+
+    <section class="panel hidden" id="calendarPanel">
+      <div class="section-title">
+        <h2 id="calendarTitle">Kalendar</h2>
+        <div class="calendar-nav">
+          <button id="prevMonth" aria-label="Oldingi oy">‹</button>
+          <button id="nextMonth" aria-label="Keyingi oy">›</button>
+        </div>
+      </div>
+      <div class="calendar" id="calendar"></div>
+    </section>
+
+    <nav class="tabbar">
+      <button class="active" data-tab="overview"><span>⌂</span><b>Bosh sahifa</b></button>
+      <button data-tab="currencyPanel"><span>$</span><b>Valyuta</b></button>
+      <button data-tab="jarsPanel"><span>◒</span><b>5 hamyon</b></button>
+      <button data-tab="calendarPanel"><span>▦</span><b>Kalendar</b></button>
+    </nav>
+  </main>
+
+  <dialog id="transactionDialog">
+    <form method="dialog" id="transactionForm">
+      <div class="dialog-head">
+        <h2 id="transactionDialogTitle">Yangi operatsiya</h2>
+        <button value="cancel" aria-label="Yopish">×</button>
+      </div>
+      <label>Turi
+        <select name="type">
+          <option value="kirim">Kirim</option>
+          <option value="chiqim">Chiqim</option>
+          <option value="qarz_oldim">Qarz oldim</option>
+          <option value="qarz_berdim">Qarz berdim</option>
+          <option value="kredit">Kredit</option>
+          <option value="daromad">Daromad</option>
+          <option value="foyda">Foyda</option>
+        </select>
+      </label>
+      <label>Summa<input name="amount" type="number" min="1" required placeholder="100000"></label>
+      <label>Kategoriya<input name="category" required placeholder="Maosh yoki ovqat"></label>
+      <button class="primary" value="save" id="saveTransaction">Saqlash</button>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Kunlik yordamchi</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Shaxsiy yordamchi</p>
+        <h1>Assalomu alaykum</h1>
+      </div>
+      <button class="avatar" id="avatar" aria-label="Profil">FY</button>
+    </header>
+
+    <section class="balance-card">
+      <div class="balance-head">
+        <span>Umumiy balans</span>
+        <span class="live-dot">Jonli</span>
+      </div>
+      <strong id="balance">0 UZS</strong>
+      <div class="balance-stats">
+        <div><span>Daromad</span><b id="income">0 UZS</b></div>
+        <div><span>Chiqim</span><b id="expense">0 UZS</b></div>
+      </div>
+    </section>
+
+    <section class="quick" aria-label="Tezkor amallar">
+      <button data-action="add"><span>+</span><b>Kirim/chiqim</b></button>
+      <button data-action="calendar"><span>◷</span><b>Kalendar</b></button>
+      <button data-action="currency"><span>$</span><b>Kurs</b></button>
+      <button data-action="jars"><span>5</span><b>5 hamyon</b></button>
+    </section>
+
+    <section class="panel" id="overview">
+      <div class="section-title"><h2>Bugungi holat</h2><span id="today"></span></div>
+      <div class="time-card">
+        <div><span>Toshkent vaqti</span><strong id="clock">--:--:--</strong></div>
+        <div class="week" id="weekday">--</div>
+      </div>
     </section>
 
     <section class="panel hidden" id="currencyPanel">
